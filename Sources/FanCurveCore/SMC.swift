@@ -8,6 +8,7 @@ public protocol SMCPort {
 
 public struct SMCError: LocalizedError {
     let message: String
+    var isMissingKey = false
     public var errorDescription: String? { message }
 }
 
@@ -60,7 +61,9 @@ public final class SMC: SMCPort {
         var outputSize = output.count
         let status = IOConnectCallStructMethod(connection, 2, input, input.count, &output, &outputSize)
         guard status == kIOReturnSuccess, output[Offset.result] == 0 else {
-            throw SMCError(message: "\(key) failed (\(String(UInt32(bitPattern: status), radix: 16)), \(output[Offset.result])).")
+            throw SMCError(
+                message: "\(key) failed (\(String(UInt32(bitPattern: status), radix: 16)), \(output[Offset.result])).",
+                isMissingKey: status == kIOReturnSuccess && output[Offset.result] == 0x84)
         }
         return output
     }

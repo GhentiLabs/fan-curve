@@ -52,9 +52,9 @@ public final class FanDriver {
         percent = 0
         guard controlling else { return }
         do {
-            // Clearing Ftst is what lets macOS take over, so do it even if a fan refuses its mode.
+            // Where there is an Ftst, clearing it is what lets macOS take over, so do it even if a fan refuses its mode.
             let modes = Result { for fan in 0..<(try fanCount()) { try writeRetrying("F\(fan)Md", [0], attempts: 10) } }
-            try writeRetrying("Ftst", [0], attempts: 10)
+            if try unlocked() != nil { try writeRetrying("Ftst", [0], attempts: 10) }
             try modes.get()
             controlling = false
         } catch {
@@ -73,12 +73,17 @@ public final class FanDriver {
 
     private func fanCount() throws -> Int { Int(try smc.number("FNum")) }
 
+    /// Whether Ftst lets apps set the fans, or nil on Macs without that key, where the mode can be set directly.
+    private func unlocked() throws -> Bool? {
+        do { return try smc.number("Ftst") == 1 } catch let error as SMCError where error.isMissingKey { return nil }
+    }
+
     private func drive(_ fan: Int, percent: Double) throws {
         let low = try smc.number("F\(fan)Mn"), high = try smc.number("F\(fan)Mx")
         guard low > 0, high > low else { throw SMCError(message: "Fan \(fan + 1) reported an invalid range.") }
         // macOS takes the mode back after sleep, so check it every time.
         if try smc.number("F\(fan)Md") != 1 {
-            if try smc.number("Ftst") != 1 { try writeRetrying("Ftst", [1], attempts: 10) }
+            if try unlocked() == false { try writeRetrying("Ftst", [1], attempts: 10) }
             // The mode is refused until macOS lets go, which takes a few seconds.
             try writeRetrying("F\(fan)Md", [1], attempts: 100)
         }

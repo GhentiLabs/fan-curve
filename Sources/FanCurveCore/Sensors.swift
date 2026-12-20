@@ -9,6 +9,7 @@ public struct Reading: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let temperature: Double
+    public var isAsleep: Bool { temperature < 10 }
 
     public init(id: String, name: String, temperature: Double) {
         self.id = id
@@ -39,7 +40,8 @@ public enum Sensors {
 
     public static func read(_ smc: SMCPort) -> [Reading] {
         all.compactMap { sensor in
-            guard let value = try? smc.number(sensor.id), (10...130).contains(value) else { return nil }
+            // A core that is powered down answers with about 9 °C. One that has failed answers 0 or not at all.
+            guard let value = try? smc.number(sensor.id), (5...130).contains(value) else { return nil }
             return Reading(id: sensor.id, name: sensor.name, temperature: value)
         }
     }

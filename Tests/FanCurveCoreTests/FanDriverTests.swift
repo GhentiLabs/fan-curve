@@ -17,14 +17,14 @@ private final class FakeSMC: SMCPort {
     func setTemperature(_ value: Double) { for sensor in Sensors.all { values[sensor.id] = value } }
 
     func number(_ key: String) throws -> Double {
-        guard let value = values[key] else { throw SMCError(message: key) }
+        guard let value = values[key] else { throw SMCError(message: key, isMissingKey: true) }
         return value
     }
 
     func write(_ key: String, _ bytes: [UInt8]) throws {
-        if broken.contains(key) { throw SMCError(message: key) }
-        if key.hasSuffix("Md"), bytes[0] == 1 {
-            guard values["Ftst"] == 1 else { throw SMCError(message: key) }
+        guard values[key] != nil, !broken.contains(key) else { throw SMCError(message: key) }
+        if key.hasSuffix("Md"), bytes[0] == 1, let unlock = values["Ftst"] {
+            guard unlock == 1 else { throw SMCError(message: key) }
             if refusalsAfterUnlock > 0 {
                 refusalsAfterUnlock -= 1
                 throw SMCError(message: key)
@@ -37,7 +37,7 @@ private final class FakeSMC: SMCPort {
         }
     }
 
-    var isWithMacOS: Bool { values["Ftst"] == 0 && values["F0Md"] != 1 && values["F1Md"] != 1 }
+    var isWithMacOS: Bool { values["Ftst"] ?? 0 == 0 && values["F0Md"] != 1 && values["F1Md"] != 1 }
 }
 
 struct FanDriverTests {
@@ -52,6 +52,19 @@ struct FanDriverTests {
         #expect(driver.error == nil)
         #expect(smc.values["F0Md"] == 1 && smc.values["F1Md"] == 1)
         #expect(smc.values["F0Tg"] == 2000 && smc.values["F1Tg"] == 2000)
+    }
+
+    /// As on macOS 27, where the fan controller has no Ftst key.
+    @Test func controlsAndReturnsTheFansWithoutAnUnlockKey() {
+        smc.values["Ftst"] = nil
+        smc.values["F0Md"] = 0
+        smc.values["F1Md"] = 0
+        driver.setCurve(curve)
+        #expect(driver.error == nil)
+        #expect(smc.values["F0Md"] == 1 && smc.values["F1Md"] == 1)
+        #expect(smc.values["F0Tg"] == 2000 && smc.values["F1Tg"] == 2000)
+        driver.setCurve(nil)
+        #expect(smc.isWithMacOS && driver.error == nil)
     }
 
     @Test func oneHotSensorDrivesTheFans() {
@@ -88,6 +101,13 @@ struct FanDriverTests {
         smc.setTemperature(50)
         driver.tick()
         #expect(smc.values["F0Tg"] == 2000 && driver.error == nil)
+    }
+
+    @Test func keepsTheFansWhileTheGPUSleeps() {
+        for sensor in Sensors.all where sensor.id.hasPrefix("Tg") { smc.values[sensor.id] = 9.2 }
+        driver.setCurve(curve)
+        #expect(driver.error == nil)
+        #expect(smc.values["F0Tg"] == 2000)
     }
 
     @Test func returnsTheFansWhenOneCannotBeSet() {
