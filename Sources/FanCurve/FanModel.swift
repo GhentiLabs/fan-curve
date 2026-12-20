@@ -6,6 +6,9 @@ import ServiceManagement
 struct Fan: Identifiable, Equatable {
     let id: Int
     let rpm: Int
+    /// The slowest and fastest this fan can turn.
+    let min: Int
+    let max: Int
 }
 
 @MainActor @Observable
@@ -67,7 +70,9 @@ final class FanModel {
         readings = Sensors.read(smc)
         isOnBattery = Power.isOnBattery
         fans = (0..<Int((try? smc.number("FNum")) ?? 0)).compactMap { id in
-            (try? smc.number("F\(id)Ac")).map { Fan(id: id, rpm: Int($0)) }
+            guard let rpm = try? smc.number("F\(id)Ac"), let min = try? smc.number("F\(id)Mn"),
+                  let max = try? smc.number("F\(id)Mx") else { return nil }
+            return Fan(id: id, rpm: Int(rpm), min: Int(min), max: Int(max))
         }
     }
 

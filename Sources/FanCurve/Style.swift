@@ -1,40 +1,59 @@
-import AppKit
 import SwiftUI
 
-/// The look Glide uses: a warm canvas, raised cards, rounded figures and an Ember tint.
+/// White type on a sky that takes its colour from the chip's temperature.
 enum Style {
-    static let tint = Color(light: 0xCF4310, dark: 0xFF7A3D)
-    /// For marks and strokes, where the fill value reads too dark.
-    static let tintGraphic = Color(light: 0xF2551B, dark: 0xFF7A3D)
-    /// For filled controls, dark enough for white text in both appearances.
-    static let fill = Color(light: 0xCF4310, dark: 0xCF4310)
-    static let muted = Color(light: 0x6B655F, dark: 0xA8A29B)
-    static let idle = Color(light: 0x7A746E, dark: 0xA39D96)
-    static let error = Color(light: 0xB3261E, dark: 0xFF8A80)
-    static let canvas = Color(light: 0xF6F4F2, dark: 0x1D1C1B)
-    static let cardFill = Color(light: 0xFFFFFF, dark: 0x2A2928)
+    /// Labels and units; at least 5:1 on the sky and on a tile.
+    static let secondary = Color.white.opacity(0.74)
+    static let track = Color.white.opacity(0.14)
+    static let warning = Color(red: 1, green: 0.82, blue: 0.29)
 
-    /// The headline and the live figures.
-    static let figure = Font.system(size: 24, weight: .semibold, design: .rounded)
+    /// The live figures.
+    static let figure = Font.system(size: 22, weight: .semibold, design: .rounded)
 }
 
-private extension Color {
-    init(light: UInt32, dark: UInt32) {
-        self.init(nsColor: NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(
-                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-        })
+/// One scale from cool to hot, used for the sky, the curve and the sensor bars.
+enum Thermal {
+    /// The temperatures the chart spans.
+    static let range = 30.0...100.0
+
+    private static let stops: [(temperature: Double, red: Double, green: Double, blue: Double)] = [
+        (30, 0x48, 0xB8, 0xFF), (50, 0x6C, 0x8C, 0xFF), (65, 0xA9, 0x74, 0xFF),
+        (78, 0xFF, 0x5C, 0x8A), (90, 0xFF, 0x4F, 0x64), (100, 0xFF, 0x3D, 0x3D),
+    ]
+
+    /// The scale laid across the chart's range.
+    static let gradient = LinearGradient(
+        stops: stops.map { .init(color: color(at: $0.temperature), location: share(of: $0.temperature)) },
+        startPoint: .leading, endPoint: .trailing)
+
+    /// How far along the chart's range a temperature sits.
+    static func share(of temperature: Double) -> Double {
+        let clamped = min(max(temperature, range.lowerBound), range.upperBound)
+        return (clamped - range.lowerBound) / (range.upperBound - range.lowerBound)
+    }
+
+    static func color(at temperature: Double, brightness: Double = 1) -> Color {
+        let clamped = min(max(temperature, range.lowerBound), range.upperBound)
+        let upper = stops.firstIndex { $0.temperature >= clamped } ?? stops.count - 1
+        let a = stops[max(upper - 1, 0)], b = stops[upper]
+        let t = b.temperature > a.temperature ? (clamped - a.temperature) / (b.temperature - a.temperature) : 0
+        func mix(_ x: Double, _ y: Double) -> Double { (x + (y - x) * t) / 255 * brightness }
+        return Color(red: mix(a.red, b.red), green: mix(a.green, b.green), blue: mix(a.blue, b.blue))
+    }
+
+    /// The window's background, darker at the top; dark enough for white text throughout.
+    static func sky(at temperature: Double) -> LinearGradient {
+        LinearGradient(
+            colors: [color(at: temperature, brightness: 0.22), color(at: temperature, brightness: 0.46)],
+            startPoint: .top, endPoint: .bottom)
     }
 }
 
 extension View {
-    /// A raised card with a hairline edge.
-    func card(padding: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14)
-        return self.padding(padding)
-            .background(shape.fill(Style.cardFill))
-            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+    /// A darker panel on the sky.
+    func tile() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
