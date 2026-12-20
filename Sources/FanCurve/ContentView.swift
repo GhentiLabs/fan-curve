@@ -11,9 +11,12 @@ struct ContentView: View {
         return model.isOnBattery ? "Your battery curve runs the fans" : "Your curve runs the fans"
     }
 
+    /// The one colour, which warms and cools with the chip.
+    private var tint: Color { Thermal.tint(at: model.hottest?.temperature ?? Thermal.range.lowerBound) }
+
     var body: some View {
         VStack(spacing: 16) {
-            Hero(hottest: model.hottest, fans: model.fans, title: title)
+            Hero(hottest: model.hottest, fans: model.fans, title: title, tint: tint)
             if model.needsApproval {
                 Notice(text: "Allow Fan Curve in Login Items to use your curve.", openLoginItems: model.openLoginItems)
             } else if let error = model.error {
@@ -23,7 +26,7 @@ struct ContentView: View {
                 CurveEditor(
                     curves: $model.curves, hasBattery: model.hasBattery, isOnBattery: model.isOnBattery,
                     isRunning: model.isOn && !model.needsApproval && model.error == nil,
-                    temperature: model.hottest?.temperature)
+                    temperature: model.hottest?.temperature, tint: tint)
                 SensorList(readings: model.readings, hottest: model.hottest?.id)
                     .frame(width: 290)
             }
@@ -34,13 +37,8 @@ struct ContentView: View {
                 .padding(.trailing, 24).padding(.top, 8)
         }
         .frame(minWidth: 860)
-        .foregroundStyle(.white)
-        .background {
-            // The sky warms and cools with the chip.
-            Thermal.sky(at: model.hottest?.temperature ?? Thermal.range.lowerBound).ignoresSafeArea()
-                .animation(.easeInOut(duration: 1.5), value: model.hottest?.temperature)
-        }
-        .preferredColorScheme(.dark)
+        .background(Style.canvas.ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.6), value: tint)
     }
 }
 
@@ -49,6 +47,7 @@ private struct Hero: View {
     let hottest: Reading?
     let fans: [Fan]
     let title: LocalizedStringKey
+    let tint: Color
 
     var body: some View {
         HStack(spacing: 0) {
@@ -57,8 +56,8 @@ private struct Hero: View {
                 Text(hottest?.name ?? "No reading").font(.title3.weight(.medium)).foregroundStyle(Style.secondary)
                 // Nudged right so the digits, not the degree sign, sit on the centre line.
                 Text(hottest.map { "\(Int($0.temperature.rounded()))°" } ?? "–")
-                    .font(.system(size: 84, weight: .thin)).monospacedDigit()
-                    .padding(.leading, hottest == nil ? 0 : 18)
+                    .font(.system(size: 84, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .padding(.leading, hottest == nil ? 0 : 36)
                     .contentTransition(.numericText())
                     .animation(.default, value: hottest?.temperature.rounded())
                 Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -72,7 +71,7 @@ private struct Hero: View {
     /// Every other fan, so two fans flank the temperature.
     private func gauges(startingAt first: Int) -> some View {
         HStack(spacing: 16) {
-            ForEach(fans.filter { $0.id % 2 == first }) { FanGauge(fan: $0) }
+            ForEach(fans.filter { $0.id % 2 == first }) { FanGauge(fan: $0, tint: tint) }
         }
         .frame(maxWidth: .infinity)
     }
@@ -81,6 +80,7 @@ private struct Hero: View {
 /// A fan's speed as a share of its range.
 private struct FanGauge: View {
     let fan: Fan
+    let tint: Color
 
     private var share: Double {
         fan.max > fan.min ? min(max(Double(fan.rpm - fan.min) / Double(fan.max - fan.min), 0), 1) : 0
@@ -89,7 +89,7 @@ private struct FanGauge: View {
     var body: some View {
         ZStack {
             arc(1).stroke(Style.track, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-            arc(share).stroke(.white, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+            arc(share).stroke(tint, style: StrokeStyle(lineWidth: 8, lineCap: .round))
             VStack(spacing: 0) {
                 Text(fan.rpm.formatted()).font(Style.figure).monospacedDigit().contentTransition(.numericText())
                 Text("RPM").font(.caption).foregroundStyle(Style.secondary)
@@ -118,14 +118,17 @@ private struct Notice: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Style.warning).accessibilityHidden(true)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Style.warning)
+                .frame(width: 36, height: 36)
+                .background(Style.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .accessibilityHidden(true)
             Text(text).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
             Spacer()
             if let openLoginItems {
                 Button("Open Login Items", action: openLoginItems).buttonStyle(Pill(isProminent: true))
             }
         }
-        .tile()
+        .card()
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -143,11 +146,12 @@ private struct Segments<Value: Hashable>: View {
                 let isSelected = option.value == selection
                 Button { selection = option.value } label: {
                     Text(option.title).fontWeight(.medium)
-                        .foregroundStyle(isSelected ? Color.white : Style.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : Style.secondary)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background {
                             if isSelected {
-                                Capsule().fill(.white.opacity(0.24)).matchedGeometryEffect(id: "selection", in: namespace)
+                                Capsule().fill(Style.thumb).shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "selection", in: namespace)
                             }
                         }
                         .contentShape(Capsule())
@@ -157,23 +161,23 @@ private struct Segments<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(.black.opacity(0.22), in: Capsule())
+        .background(Style.track, in: Capsule())
         .animation(.snappy(duration: 0.2), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 }
 
-/// A capsule button: white for the main action, tinted otherwise.
+/// A capsule button: dark for the main action, quiet otherwise.
 private struct Pill: ButtonStyle {
     var isProminent = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.fontWeight(.medium)
-            .foregroundStyle(isProminent ? Color.black.opacity(0.85) : Color.white)
+            .foregroundStyle(isProminent ? Style.onInk : Color.primary)
             .padding(.horizontal, 12).frame(minWidth: 28, minHeight: 28)
-            .background(isProminent ? Color.white : Style.track, in: Capsule())
+            .background(isProminent ? Style.ink : Style.track, in: Capsule())
             .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.4)
             .contentShape(Capsule())
     }
@@ -185,6 +189,7 @@ private struct CurveEditor: View {
     let isOnBattery: Bool
     let isRunning: Bool
     let temperature: Double?
+    let tint: Color
     /// The curve picked to edit; until then, the one for the current power source.
     @State private var picked: Bool?
     @State private var lastSelected = 0
@@ -215,11 +220,11 @@ private struct CurveEditor: View {
             }
             CurveChart(
                 curve: $curves[onBattery: showsBattery], selected: Binding(get: { selected }, set: { lastSelected = $0 }),
-                temperature: isCurrent ? temperature : nil, isRunning: isRunning && isCurrent)
+                temperature: isCurrent ? temperature : nil, isRunning: isRunning && isCurrent, tint: tint)
                 .frame(minHeight: 230, maxHeight: .infinity)
             PointControls(curve: $curves[onBattery: showsBattery], selected: Binding(get: { selected }, set: { lastSelected = $0 }))
         }
-        .tile()
+        .card()
     }
 }
 
@@ -228,12 +233,13 @@ private struct CurveChart: View {
     @Binding var selected: Int
     let temperature: Double?
     let isRunning: Bool
+    let tint: Color
     @State private var isDragging = false
     @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Coloured by temperature only while this curve runs the fans.
-    private var stroke: AnyShapeStyle { isRunning ? AnyShapeStyle(Thermal.gradient) : AnyShapeStyle(.white.opacity(0.5)) }
+    /// Coloured only while this curve runs the fans.
+    private var stroke: Color { isRunning ? tint : Style.secondary }
 
     /// The curve as it runs: flat past both ends, then full speed.
     private var line: [(temperature: Int, speed: Int)] {
@@ -247,7 +253,8 @@ private struct CurveChart: View {
         Chart {
             ForEach(Array(line.enumerated()), id: \.offset) { _, point in
                 AreaMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed), stacking: .unstacked)
-                    .foregroundStyle(Thermal.gradient.opacity(isRunning ? 0.24 : 0))
+                    .foregroundStyle(.linearGradient(colors: [tint.opacity(0.2), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .opacity(isRunning ? 1 : 0)
                 LineMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed))
                     .foregroundStyle(stroke)
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round, dash: isRunning ? [] : [1, 7]))
@@ -256,7 +263,7 @@ private struct CurveChart: View {
             if let temperature {
                 let now = min(max(temperature, Thermal.range.lowerBound), Thermal.range.upperBound)
                 RuleMark(x: .value("Now", now))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Style.secondary.opacity(0.6))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
                         Text("Now").font(.caption.weight(.medium)).foregroundStyle(Style.secondary)
@@ -265,22 +272,21 @@ private struct CurveChart: View {
                 RuleMark(
                     xStart: .value("Now", now), xEnd: .value("Now", Thermal.range.upperBound),
                     y: .value("Fan speed", temperature >= Double(FanCurve.fullSpeedTemperature) ? 100 : curve.speed(at: temperature)))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Style.secondary.opacity(0.6))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .accessibilityHidden(true)
             }
             ForEach(Array(curve.points.enumerated()), id: \.offset) { index, point in
                 PointMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed))
                     .symbol {
-                        Handle(
-                            color: isRunning ? Thermal.color(at: Double(point.temperature)) : Color(white: 0.6),
-                            isSelected: index == selected, isHovered: index == hovered)
+                        Handle(color: stroke, isSelected: index == selected, isHovered: index == hovered)
                     }
                     .annotation(position: .topLeading, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                         if isDragging, index == selected {
                             Text("\(point.temperature)° \(point.speed)%").fontWeight(.semibold).monospacedDigit()
+                                .foregroundStyle(Style.onInk)
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(.black.opacity(0.6), in: Capsule())
+                                .background(Style.ink, in: Capsule())
                         }
                     }
             }
@@ -308,7 +314,7 @@ private struct CurveChart: View {
 
     private func axis(values: [Int], unit: String, anchor: UnitPoint) -> some AxisContent {
         AxisMarks(values: values) { value in
-            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(.white.opacity(0.12))
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Style.track)
             AxisValueLabel(anchor: anchor) { Text("\(value.as(Int.self) ?? 0)\(unit)").monospacedDigit().foregroundStyle(Style.secondary) }
         }
     }
@@ -343,19 +349,20 @@ private struct CurveChart: View {
     }
 }
 
-/// A point on the curve: a white dot, or its temperature's colour when selected.
+/// A point on the curve: a ringed knob, filled when selected.
 private struct Handle: View {
     let color: Color
     let isSelected: Bool
     let isHovered: Bool
 
-    private var size: CGFloat { isSelected ? 19 : isHovered ? 15 : 11 }
+    private var size: CGFloat { isSelected ? 21 : isHovered ? 17 : 13 }
 
     var body: some View {
         Circle()
-            .fill(isSelected ? color : .white)
-            .strokeBorder(.white, lineWidth: isSelected ? 3 : 0)
+            .fill(isSelected ? color : Style.card)
+            .strokeBorder(isSelected ? Style.card : color, lineWidth: 3)
             .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
     }
 }
 
@@ -455,12 +462,12 @@ private struct SensorList: View {
                         .monospacedDigit().frame(width: 32, alignment: .trailing)
                 }
                 .fontWeight(reading.id == hottest ? .semibold : .regular)
-                .foregroundStyle(reading.id == hottest ? Color.white : Style.secondary)
+                .foregroundStyle(reading.id == hottest ? Color.primary : Style.secondary)
                 .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
             }
         }
-        .tile()
+        .card()
     }
 }
 
@@ -469,14 +476,12 @@ private struct ThermalBar: View {
     let temperature: Double?
 
     var body: some View {
-        Thermal.gradient
-            .mask(alignment: .leading) {
-                GeometryReader { geometry in
-                    // Never narrower than a dot, so the coolest reading still shows.
-                    Capsule().frame(width: temperature.map { max(geometry.size.width * Thermal.share(of: $0), geometry.size.height) } ?? 0)
-                }
-            }
-            .background(Style.track, in: Capsule())
+        GeometryReader { geometry in
+            // Never narrower than a dot, so the coolest reading still shows.
+            Capsule().fill(temperature.map { Thermal.tint(at: $0) } ?? .clear)
+                .frame(width: temperature.map { max(geometry.size.width * Thermal.share(of: $0), geometry.size.height) } ?? 0)
+        }
+        .background(Style.track, in: Capsule())
             .accessibilityHidden(true)
     }
 }
