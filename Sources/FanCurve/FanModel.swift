@@ -10,10 +10,12 @@ struct Fan: Identifiable, Equatable {
 
 @MainActor @Observable
 final class FanModel {
-    var curve: FanCurve { didSet { save() } }
+    var curves: FanCurves { didSet { save() } }
     var isOn: Bool { didSet { save(); if isOn { register() } } }
     private(set) var readings: [Reading] = []
     private(set) var fans: [Fan] = []
+    private(set) var isOnBattery = Power.isOnBattery
+    let hasBattery = Power.hasBattery
     private(set) var error: String?
     private(set) var needsApproval = false
 
@@ -25,8 +27,12 @@ final class FanModel {
 
     init() {
         isOn = defaults.bool(forKey: "isOn")
-        let saved = defaults.data(forKey: "curve").flatMap { try? JSONDecoder().decode(FanCurve.self, from: $0) }
-        curve = saved?.isValid == true ? saved! : .standard
+        let defaults = UserDefaults.standard
+        func saved(_ key: String) -> FanCurve? {
+            let curve = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(FanCurve.self, from: $0) }
+            return curve?.isValid == true ? curve : nil
+        }
+        curves = FanCurves(adapter: saved("curve") ?? .standard, battery: saved("batteryCurve") ?? .standardBattery)
     }
 
     /// For rendering the window without hardware.
@@ -34,7 +40,7 @@ final class FanModel {
         self.readings = readings
         self.fans = fans
         self.isOn = isOn
-        curve = .standard
+        curves = .standard
     }
 
     func run() async {
@@ -58,6 +64,7 @@ final class FanModel {
     private func refresh() {
         guard let smc else { return }
         readings = Sensors.read(smc)
+        isOnBattery = Power.isOnBattery
         fans = (0..<Int((try? smc.number("FNum")) ?? 0)).compactMap { id in
             (try? smc.number("F\(id)Ac")).map { Fan(id: id, rpm: Int($0)) }
         }
@@ -72,7 +79,7 @@ final class FanModel {
         if service.status == .requiresApproval { openLoginItems() }
     }
 
-    /// Makes the helper's curve match the window's.
+    /// Makes the helper's curves match the window's.
     private func syncHelper() async {
         needsApproval = isOn && service.status == .requiresApproval
         guard service.status == .enabled else {
@@ -83,11 +90,11 @@ final class FanModel {
             }
             return
         }
-        let wanted = isOn ? curve : nil
+        let wanted = isOn ? curves : nil
         var status = await call { $0.status(reply: $1) }
-        if let current = status, current.curve != wanted {
+        if let current = status, current.curves != wanted {
             let data = wanted.flatMap { try? JSONEncoder().encode($0) }
-            status = await call { $0.setCurve(data, reply: $1) }
+            status = await call { $0.setCurves(data, reply: $1) }
         }
         error = status.map(\.error) ?? "The background helper is not responding."
     }
@@ -106,6 +113,7 @@ final class FanModel {
 
     private func save() {
         defaults.set(isOn, forKey: "isOn")
-        defaults.set(try? JSONEncoder().encode(curve), forKey: "curve")
+        defaults.set(try? JSONEncoder().encode(curves.adapter), forKey: "curve")
+        defaults.set(try? JSONEncoder().encode(curves.battery), forKey: "batteryCurve")
     }
 }

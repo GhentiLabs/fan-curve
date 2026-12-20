@@ -7,9 +7,11 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Headline(isOn: $model.isOn, needsApproval: model.needsApproval, error: model.error, openLoginItems: model.openLoginItems)
+            Headline(isOn: $model.isOn, isOnBattery: model.isOnBattery, needsApproval: model.needsApproval, error: model.error, openLoginItems: model.openLoginItems)
             Stats(hottest: model.hottest, fans: model.fans)
-            CurveSection(curve: $model.curve, temperature: model.hottest?.temperature)
+            CurveSection(
+                curves: $model.curves, hasBattery: model.hasBattery, isOnBattery: model.isOnBattery,
+                temperature: model.hottest?.temperature)
             SensorSection(readings: model.readings)
         }
         .padding([.horizontal, .bottom], 28).padding(.top, 8)
@@ -22,6 +24,7 @@ struct ContentView: View {
 /// Who runs the fans, and what stands in the way.
 private struct Headline: View {
     @Binding var isOn: Bool
+    let isOnBattery: Bool
     let needsApproval: Bool
     let error: String?
     let openLoginItems: () -> Void
@@ -29,7 +32,8 @@ private struct Headline: View {
     private var title: LocalizedStringKey {
         if needsApproval { return "Allow Fan Curve in Login Items" }
         if error != nil { return "Fan Curve has a problem" }
-        return isOn ? "Your curve runs the fans" : "macOS runs the fans"
+        guard isOn else { return "macOS runs the fans" }
+        return isOnBattery ? "Your battery curve runs the fans" : "Your curve runs the fans"
     }
 
     var body: some View {
@@ -69,28 +73,56 @@ private struct Stats: View {
 }
 
 private struct CurveSection: View {
-    @Binding var curve: FanCurve
+    @Binding var curves: FanCurves
+    let hasBattery: Bool
+    let isOnBattery: Bool
     let temperature: Double?
-    @State private var selected = 0
+    /// The curve picked to edit; until then, the one in use.
+    @State private var picked: Bool?
+    @State private var lastSelected = 0
+
+    private var showsBattery: Bool { picked ?? isOnBattery }
+    private var curve: FanCurve { curves[onBattery: showsBattery] }
+    private var standard: FanCurve { FanCurves.standard[onBattery: showsBattery] }
+    /// The two curves, and a reset one, can have fewer points than the last selection.
+    private var selected: Int { min(lastSelected, curve.points.count - 1) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle(title: "Curve") {
-                Button("Reset Curve") { curve = .standard }
-                    .buttonStyle(.borderless)
-                    .disabled(curve == .standard)
-            }
-            VStack(spacing: 14) {
-                CurveChart(curve: $curve, selected: $selected, temperature: temperature)
-                    .frame(minHeight: 200, maxHeight: .infinity)
-                HStack(spacing: 8) {
-                    ForEach(curve.points.indices, id: \.self) { index in
-                        PointTile(number: index + 1, point: curve.points[index], isSelected: index == selected) { selected = index }
+                HStack(spacing: 16) {
+                    Button("Reset Curve") { curves[onBattery: showsBattery] = standard }
+                        .buttonStyle(.borderless)
+                        .disabled(curve == standard)
+                    if hasBattery {
+                        Picker("Curve to edit", selection: Binding(get: { showsBattery }, set: { picked = $0 })) {
+                            Text("Power Adapter").tag(false)
+                            Text("Battery").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
                 }
-                PointEditor(number: selected + 1, point: curve.points[selected]) { temperature, speed in
-                    curve.movePoint(selected, temperature: temperature, speed: speed)
+            }
+            VStack(spacing: 14) {
+                CurveChart(
+                    curve: $curves[onBattery: showsBattery], selected: Binding(get: { selected }, set: { lastSelected = $0 }),
+                    temperature: showsBattery == isOnBattery ? temperature : nil)
+                    .frame(minHeight: 200, maxHeight: .infinity)
+                HStack(spacing: 8) {
+                    ForEach(Array(curve.points.enumerated()), id: \.offset) { index, point in
+                        PointTile(number: index + 1, point: point, isSelected: index == selected) { lastSelected = index }
+                    }
                 }
+                PointEditor(
+                    number: selected + 1, point: curve.points[selected],
+                    canAdd: curve.pointToAdd(after: selected) != nil, canRemove: curve.canRemovePoint,
+                    add: {
+                        let index = selected
+                        curves[onBattery: showsBattery].addPoint(after: index)
+                        lastSelected = index + 1
+                    },
+                    remove: { curves[onBattery: showsBattery].removePoint(selected) },
+                    move: { curves[onBattery: showsBattery].movePoint(selected, temperature: $0, speed: $1) })
             }
             .card(padding: 18)
         }
@@ -222,11 +254,20 @@ private struct PointTile: View {
 private struct PointEditor: View {
     let number: Int
     let point: FanCurve.Point
+    let canAdd: Bool
+    let canRemove: Bool
+    let add: () -> Void
+    let remove: () -> Void
     let move: (_ temperature: Int, _ speed: Int) -> Void
 
     var body: some View {
         HStack(spacing: 20) {
-            Text("Point \(number)").foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text("Point \(number)").foregroundStyle(.secondary)
+                Button("Remove Point", systemImage: "minus", action: remove).disabled(!canRemove).help("Remove this point")
+                Button("Add Point", systemImage: "plus", action: add).disabled(!canAdd).help("Add a point after this one")
+            }
+            .labelStyle(.iconOnly)
             Spacer()
             Stepper("Temperature \(point.temperature) °C") {
                 move(point.temperature + 1, point.speed)

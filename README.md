@@ -3,14 +3,22 @@
 Runs a Mac's fans from a curve you can edit. Supports M1-family Macs with fans.
 
 - The fans follow the hottest CPU or GPU sensor.
+- Laptops have one curve for the power adapter and one for the battery.
+- A curve has 2 to 10 points. Drag them, or add and remove them with the buttons below the chart.
 - **macOS** hands the fans back to macOS at any time. **Reset Curve** restores the standard curve.
 - At 95 °C the fans run at full speed whatever the curve says.
 - If the sensors stop answering or a fan cannot be set, the fans go back to macOS.
 - While the curve is on, the fans never stop: 0% is the fan's minimum speed.
 
-The standard curve stays quiet at everyday temperatures and reaches full speed at 88 °C:
+The standard curves stay quiet at everyday temperatures. On the power adapter:
 
 | Temperature | 50 °C | 65 °C | 75 °C | 82 °C | 88 °C |
+|---|---|---|---|---|---|
+| Fan speed | 0% | 15% | 45% | 75% | 100% |
+
+On the battery:
+
+| Temperature | 55 °C | 70 °C | 80 °C | 86 °C | 92 °C |
 |---|---|---|---|---|---|
 | Fan speed | 0% | 15% | 45% | 75% | 100% |
 

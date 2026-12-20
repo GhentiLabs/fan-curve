@@ -2,7 +2,7 @@ import Foundation
 
 /// Runs the fans from a curve. Not thread safe: call it from one queue.
 public final class FanDriver {
-    public private(set) var curve: FanCurve?
+    private var curve: FanCurve?
     public private(set) var error: String?
 
     private let smc: SMCPort
