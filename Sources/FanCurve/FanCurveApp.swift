@@ -10,7 +10,7 @@ struct FanCurveApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 680, height: 800)
+        .defaultSize(width: 680, height: 620)
 
         MenuBarExtra {
             MenuContent()

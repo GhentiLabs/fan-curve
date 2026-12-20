@@ -18,6 +18,7 @@ final class FanModel {
     let hasBattery = Power.hasBattery
     private(set) var error: String?
     private(set) var needsApproval = false
+    private(set) var isHelperSilent = false
 
     var hottest: Reading? { Sensors.hottest(readings) }
 
@@ -83,6 +84,7 @@ final class FanModel {
     private func syncHelper() async {
         needsApproval = isOn && service.status == .requiresApproval
         guard service.status == .enabled else {
+            isHelperSilent = false
             if !isOn {
                 error = nil
             } else if !needsApproval, error == nil {
@@ -96,7 +98,8 @@ final class FanModel {
             let data = wanted.flatMap { try? JSONEncoder().encode($0) }
             status = await call { $0.setCurves(data, reply: $1) }
         }
-        error = status.map(\.error) ?? "The background helper is not responding."
+        isHelperSilent = status == nil
+        error = status.map(\.error) ?? "The background helper is not responding. Turn Fan Curve off and on again in Login Items."
     }
 
     private func call(_ body: (HelperProtocol, @escaping (Data) -> Void) -> Void) async -> HelperStatus? {
