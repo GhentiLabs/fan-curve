@@ -6,65 +6,102 @@ struct ContentView: View {
     @Bindable var model: FanModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            StatusHeader(hottest: model.hottest, fans: model.fans, isOn: $model.isOn)
-            if model.needsApproval {
-                ApprovalNotice(open: model.openLoginItems)
-            } else if let error = model.error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
-            }
-            CurveChart(curve: $model.curve, temperature: model.hottest?.temperature)
-                .frame(minHeight: 200, maxHeight: .infinity)
-            PointFields(curve: $model.curve)
-            SensorList(readings: model.readings)
+        VStack(alignment: .leading, spacing: 24) {
+            Headline(isOn: $model.isOn, needsApproval: model.needsApproval, error: model.error, openLoginItems: model.openLoginItems)
+            Stats(hottest: model.hottest, fans: model.fans)
+            CurveSection(curve: $model.curve, temperature: model.hottest?.temperature)
+            SensorSection(readings: model.readings)
         }
-        .padding(20)
-        .frame(minWidth: 520)
+        .padding([.horizontal, .bottom], 28).padding(.top, 8)
+        .frame(minWidth: 600)
+        .background(Style.canvas.ignoresSafeArea())
+        .tint(Style.tint)
     }
 }
 
-private struct StatusHeader: View {
+/// Who runs the fans, and what stands in the way.
+private struct Headline: View {
+    @Binding var isOn: Bool
+    let needsApproval: Bool
+    let error: String?
+    let openLoginItems: () -> Void
+
+    private var title: LocalizedStringKey {
+        if needsApproval { return "Allow Fan Curve in Login Items" }
+        if error != nil { return "Fan Curve has a problem" }
+        return isOn ? "Your curve runs the fans" : "macOS runs the fans"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Text(title).font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(1)
+                Spacer()
+                if needsApproval { Button("Open Settings", action: openLoginItems).buttonStyle(.borderedProminent) }
+                Picker("Fan control", selection: $isOn) {
+                    Text("macOS").tag(false)
+                    Text("My Curve").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            if !needsApproval, let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+private struct Stats: View {
     let hottest: Reading?
     let fans: [Fan]
-    @Binding var isOn: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 28) {
-            VStack(alignment: .leading) {
-                Text(hottest.map { "\(Int($0.temperature.rounded())) °C" } ?? "–")
-                    .font(.largeTitle.monospacedDigit())
-                Text(hottest.map { "Hottest: \($0.name)" } ?? "No reading")
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 0) {
+            StatTile(
+                title: hottest.map { "Hottest: \($0.name)" } ?? "Hottest",
+                value: hottest.map { "\(Int($0.temperature.rounded()))" } ?? "–", unit: "°C")
             ForEach(fans) { fan in
-                VStack(alignment: .leading) {
-                    Text("\(fan.rpm)").font(.largeTitle.monospacedDigit())
-                    Text("Fan \(fan.id + 1) RPM").foregroundStyle(.secondary)
-                }
+                StatTile(title: "Fan \(fan.id + 1)", value: fan.rpm.formatted(), unit: "RPM")
             }
-            Spacer()
-            Toggle("Use curve", isOn: $isOn).toggleStyle(.switch).fixedSize()
         }
+        .card(padding: 18)
     }
 }
 
-private struct ApprovalNotice: View {
-    let open: () -> Void
+private struct CurveSection: View {
+    @Binding var curve: FanCurve
+    let temperature: Double?
+    @State private var selected = 0
 
     var body: some View {
-        HStack {
-            Label("Allow Fan Curve in Login Items to control the fans.", systemImage: "lock")
-            Spacer()
-            Button("Open Settings", action: open)
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(title: "Curve") {
+                Button("Reset Curve") { curve = .standard }
+                    .buttonStyle(.borderless)
+                    .disabled(curve == .standard)
+            }
+            VStack(spacing: 14) {
+                CurveChart(curve: $curve, selected: $selected, temperature: temperature)
+                    .frame(minHeight: 200, maxHeight: .infinity)
+                HStack(spacing: 8) {
+                    ForEach(curve.points.indices, id: \.self) { index in
+                        PointTile(number: index + 1, point: curve.points[index], isSelected: index == selected) { selected = index }
+                    }
+                }
+                PointEditor(number: selected + 1, point: curve.points[selected]) { temperature, speed in
+                    curve.movePoint(selected, temperature: temperature, speed: speed)
+                }
+            }
+            .card(padding: 18)
         }
     }
 }
 
 private struct CurveChart: View {
     @Binding var curve: FanCurve
+    @Binding var selected: Int
     let temperature: Double?
-    @State private var dragged: Int?
+    @State private var isDragging = false
 
     /// The curve as it runs: flat past both ends, then full speed.
     private var line: [(temperature: Int, speed: Int)] {
@@ -77,23 +114,28 @@ private struct CurveChart: View {
     var body: some View {
         Chart {
             ForEach(Array(line.enumerated()), id: \.offset) { _, point in
+                AreaMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed), stacking: .unstacked)
+                    .foregroundStyle(.linearGradient(
+                        colors: [Style.tintGraphic.opacity(0.28), Style.tintGraphic.opacity(0.03)], startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed))
+                    .foregroundStyle(Style.tintGraphic)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             }
             .accessibilityHidden(true)
-            ForEach(Array(curve.points.enumerated()), id: \.offset) { index, point in
-                PointMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed))
-                    .symbolSize(dragged == index ? 220 : 120)
-            }
             if let temperature {
                 RuleMark(x: .value("Now", min(max(temperature, 30), 100)))
-                    .foregroundStyle(.orange)
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(Color.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            }
+            ForEach(Array(curve.points.enumerated()), id: \.offset) { index, point in
+                PointMark(x: .value("Temperature", point.temperature), y: .value("Fan speed", point.speed))
+                    .symbol { Handle(isSelected: index == selected) }
             }
         }
-        .chartXScale(domain: 30...100)
-        .chartYScale(domain: 0...100)
-        .chartXAxisLabel("Hottest sensor, °C")
-        .chartYAxisLabel("Fan speed, %")
+        .chartXScale(domain: 30...100, range: .plotDimension(padding: 8))
+        .chartYScale(domain: 0...100, range: .plotDimension(padding: 10))
+        .chartXAxis { axis(values: Array(stride(from: 40, through: 90, by: 10)), unit: "°", anchor: .top) }
+        .chartYAxis { axis(values: [0, 25, 50, 75, 100], unit: "%", anchor: .leading) }
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Rectangle()
@@ -104,6 +146,13 @@ private struct CurveChart: View {
         }
     }
 
+    private func axis(values: [Int], unit: String, anchor: UnitPoint) -> some AxisContent {
+        AxisMarks(values: values) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.12))
+            AxisValueLabel(anchor: anchor) { Text("\(value.as(Int.self) ?? 0)\(unit)").monospacedDigit() }
+        }
+    }
+
     private func drag(_ proxy: ChartProxy, _ geometry: GeometryProxy) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -111,13 +160,18 @@ private struct CurveChart: View {
                 let origin = geometry[frame].origin
                 let x = value.location.x - origin.x, y = value.location.y - origin.y
                 let start = CGPoint(x: value.startLocation.x - origin.x, y: value.startLocation.y - origin.y)
-                guard let index = dragged ?? nearestPoint(to: start, proxy),
+                if !isDragging {
+                    guard let index = nearestPoint(to: start, proxy) else { return }
+                    selected = index
+                    isDragging = true
+                }
+                // A click only selects.
+                guard value.translation != .zero,
                       let temperature = proxy.value(atX: x, as: Double.self),
                       let speed = proxy.value(atY: y, as: Double.self) else { return }
-                dragged = index
-                curve.movePoint(index, temperature: Int(temperature.rounded()), speed: Int(speed.rounded()))
+                curve.movePoint(selected, temperature: Int(temperature.rounded()), speed: Int(speed.rounded()))
             }
-            .onEnded { _ in dragged = nil }
+            .onEnded { _ in isDragging = false }
     }
 
     private func nearestPoint(to location: CGPoint, _ proxy: ChartProxy) -> Int? {
@@ -129,38 +183,59 @@ private struct CurveChart: View {
     }
 }
 
-private struct PointFields: View {
-    @Binding var curve: FanCurve
+/// A point on the curve; the selected one is filled.
+private struct Handle: View {
+    let isSelected: Bool
 
     var body: some View {
-        HStack(alignment: .bottom) {
-            ForEach(curve.points.indices, id: \.self) { index in
-                PointField(number: index + 1, point: curve.points[index]) { temperature, speed in
-                    curve.movePoint(index, temperature: temperature, speed: speed)
-                }
-                Spacer()
-            }
-            Button("Reset") { curve = .standard }
-                .disabled(curve == .standard)
-        }
+        Circle()
+            .fill(isSelected ? Style.tintGraphic : Style.cardFill)
+            .strokeBorder(isSelected ? Style.cardFill : Style.tintGraphic, lineWidth: 2.5)
+            .frame(width: isSelected ? 17 : 13, height: isSelected ? 17 : 13)
     }
 }
 
-private struct PointField: View {
+private struct PointTile: View {
+    let number: Int
+    let point: FanCurve.Point
+    let isSelected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(spacing: 1) {
+                Text("\(point.temperature)°").font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Style.tint) : AnyShapeStyle(.primary))
+                Text("\(point.speed)%").font(.callout).foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            .frame(maxWidth: .infinity).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(isSelected ? Style.tint.opacity(0.12) : Color.primary.opacity(0.04)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Point \(number): \(point.temperature) degrees, \(point.speed) percent")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct PointEditor: View {
     let number: Int
     let point: FanCurve.Point
     let move: (_ temperature: Int, _ speed: Int) -> Void
 
     var body: some View {
-        VStack(alignment: .trailing) {
-            Stepper("\(point.temperature) °C") {
+        HStack(spacing: 20) {
+            Text("Point \(number)").foregroundStyle(.secondary)
+            Spacer()
+            Stepper("Temperature \(point.temperature) °C") {
                 move(point.temperature + 1, point.speed)
             } onDecrement: {
                 move(point.temperature - 1, point.speed)
             }
             .accessibilityLabel("Point \(number) temperature")
             .accessibilityValue("\(point.temperature) degrees")
-            Stepper("\(point.speed)%") {
+            Stepper("Fan speed \(point.speed)%") {
                 move(point.temperature, point.speed + 5)
             } onDecrement: {
                 move(point.temperature, point.speed - 5)
@@ -172,19 +247,40 @@ private struct PointField: View {
     }
 }
 
-private struct SensorList: View {
+private struct SensorSection: View {
     let readings: [Reading]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible())], spacing: 6) {
-            ForEach(readings) { reading in
-                HStack {
-                    Text(reading.name)
-                    Spacer()
-                    Text("\(reading.temperature, specifier: "%.1f") °C").monospacedDigit()
-                }
-                .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(title: "Sensors") { EmptyView() }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 32), GridItem(.flexible())], spacing: 7) {
+                ForEach(readings) { SensorRow(reading: $0) }
             }
+            .card(padding: 18)
         }
+    }
+}
+
+private struct SensorRow: View {
+    let reading: Reading
+
+    private var temperature: Double { reading.temperature }
+    private var degrees: Int { Int(temperature.rounded()) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(reading.name)
+            Spacer(minLength: 0)
+            Capsule().fill(.quaternary)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Style.tintGraphic).frame(width: 64 * min(max((temperature - 30) / 70, 0.08), 1))
+                        .opacity(reading.isAsleep ? 0 : 1)
+                }
+                .frame(width: 64, height: 5)
+            Text(reading.isAsleep ? "Off" : "\(degrees)°").monospacedDigit().frame(width: 36, alignment: .trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(reading.name)
+        .accessibilityValue(reading.isAsleep ? "Off" : "\(degrees) degrees")
     }
 }

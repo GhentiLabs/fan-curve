@@ -12,8 +12,9 @@ public struct FanCurve: Codable, Equatable, Sendable {
     public static let temperatures = 30...95
     /// At this temperature the fans run at full speed whatever the curve says.
     public static let fullSpeedTemperature = 95
+    /// Quiet at everyday temperatures, then steep, to reach full speed before the 90s, where macOS still holds some back.
     public static let standard = FanCurve([
-        Point(45, 0), Point(55, 20), Point(65, 45), Point(75, 70), Point(85, 100),
+        Point(50, 0), Point(65, 15), Point(75, 45), Point(82, 75), Point(88, 100),
     ])
 
     public private(set) var points: [Point]

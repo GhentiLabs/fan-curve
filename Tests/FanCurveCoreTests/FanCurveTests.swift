@@ -13,9 +13,9 @@ struct FanCurveTests {
     @Test func movingAPointStopsAtItsNeighbours() {
         var curve = FanCurve.standard
         curve.movePoint(2, temperature: 10, speed: 0)
-        #expect(curve.points[2] == .init(56, 20))
+        #expect(curve.points[2] == .init(66, 15))
         curve.movePoint(2, temperature: 200, speed: 200)
-        #expect(curve.points[2] == .init(74, 70))
+        #expect(curve.points[2] == .init(81, 75))
         curve.movePoint(4, temperature: 200, speed: 200)
         #expect(curve.points[4] == .init(95, 100))
         #expect(curve.isValid)

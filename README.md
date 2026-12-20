@@ -2,10 +2,17 @@
 
 Runs a Mac's fans from a curve you can edit. Supports M1-family Macs with fans.
 
-- The fans follow the hottest of 14 CPU and GPU sensors.
+- The fans follow the hottest CPU or GPU sensor.
+- **macOS** hands the fans back to macOS at any time. **Reset Curve** restores the standard curve.
 - At 95 °C the fans run at full speed whatever the curve says.
 - If the sensors stop answering or a fan cannot be set, the fans go back to macOS.
 - While the curve is on, the fans never stop: 0% is the fan's minimum speed.
+
+The standard curve stays quiet at everyday temperatures and reaches full speed at 88 °C:
+
+| Temperature | 50 °C | 65 °C | 75 °C | 82 °C | 88 °C |
+|---|---|---|---|---|---|
+| Fan speed | 0% | 15% | 45% | 75% | 100% |
 
 A background helper runs the curve as root, so it keeps working when the app is closed.
 
@@ -13,15 +20,17 @@ A background helper runs the curve as root, so it keeps working when the app is 
 
 Set any other fan control app to automatic and quit it first.
 
+`build.sh` signs with the GhentiLabs Developer ID. To build with your own, change the identity there and the team ID in `Sources/FanCurveHelper/main.swift`.
+
 ```bash
 ./build.sh
 ditto "build/Fan Curve.app" "/Applications/Fan Curve.app"
 open "/Applications/Fan Curve.app"
 ```
 
-Turn on **Use curve**, then allow Fan Curve in System Settings > General > Login Items & Extensions.
+Choose **My Curve**, then allow Fan Curve in System Settings > General > Login Items & Extensions.
 
-To uninstall, turn off **Use curve**, wait for the fans to return to macOS, then delete the app.
+To uninstall, choose **macOS**, wait for the fans to return to macOS, then delete the app.
 
 After installing a new build, restart the helper:
 

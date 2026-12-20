@@ -79,7 +79,7 @@ final class FanModel {
             if !isOn {
                 error = nil
             } else if !needsApproval, error == nil {
-                error = "The background helper is not installed. Turn the curve off and on again."
+                error = "The background helper is not installed. Choose macOS, then My Curve."
             }
             return
         }

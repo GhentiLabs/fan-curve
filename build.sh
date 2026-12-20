@@ -11,6 +11,8 @@ identity="Developer ID Application: Alexander Korte (KSH6P6Y39N)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchDaemons"
 cp Resources/Info.plist "$app/Contents/"
+mkdir "$app/Contents/Resources"
+cp Resources/AppIcon.icns "$app/Contents/Resources/"
 cp Resources/com.ghentilabs.fancurve.helper.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$bin/FanCurve" "$bin/FanCurveHelper" "$app/Contents/MacOS/"
 

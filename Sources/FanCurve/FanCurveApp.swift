@@ -8,8 +8,9 @@ struct FanCurveApp: App {
         Window("Fan Curve", id: "main") {
             ContentView(model: model)
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 560, height: 620)
+        .defaultSize(width: 680, height: 800)
 
         MenuBarExtra {
             MenuContent()
