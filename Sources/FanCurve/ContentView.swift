@@ -33,7 +33,10 @@ struct ContentView: View {
         }
         .padding([.horizontal, .bottom], 24).padding(.top, 36)
         .overlay(alignment: .topTrailing) {
-            Segments(label: "Fan control", selection: $model.isOn, options: [(false, "macOS"), (true, "My Curve")])
+            // Until the helper is approved macOS still runs the fans; choosing My Curve again reopens Login Items.
+            Segments(
+                label: "Fan control", selection: Binding(get: { model.isOn && !model.needsApproval }, set: { model.isOn = $0 }),
+                options: [(false, "macOS"), (true, "My Curve")])
                 .padding(.trailing, 24).padding(.top, 8)
         }
         .frame(minWidth: 860)
