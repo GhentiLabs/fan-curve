@@ -25,7 +25,7 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         // The label is always on screen, so it keeps the readings going while the window is closed.
-        Text(model.hottest.map { "\(Int($0.temperature.rounded()))°" } ?? "–")
+        Text(model.hottest.map { "\($0)°" } ?? "–")
             .accessibilityLabel("Hottest chip temperature")
             .task { await model.run() }
     }

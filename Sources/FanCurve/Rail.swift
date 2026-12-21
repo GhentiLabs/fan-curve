@@ -15,7 +15,7 @@ struct Rail: View {
             .padding(.leading, -4)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Hottest sensor").foregroundStyle(Style.muted)
-                Text(model.hottest.map { "\(Int($0.temperature.rounded()))°" } ?? "–")
+                Text(model.hottest.map { "\($0)°" } ?? "–")
                     .font(.system(size: 56, weight: .semibold)).monospacedDigit()
             }
             .accessibilityElement(children: .combine)
@@ -51,10 +51,10 @@ private struct FanRow: View {
                     GeometryReader { geometry in
                         // Never narrower than a dot, so a fan at its slowest still shows.
                         Capsule().fill(tint).frame(width: max(geometry.size.width * share, geometry.size.height))
+                            .animation(.smooth, value: share)
                     }
                 }
         }
-        .animation(.smooth, value: fan)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Fan \(fan.id + 1)")
         .accessibilityValue("\(fan.rpm) RPM, \(Int((share * 100).rounded())) percent of its range")

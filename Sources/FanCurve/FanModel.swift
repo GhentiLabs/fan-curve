@@ -1,5 +1,5 @@
+import AppKit
 import FanCurveCore
-import Foundation
 import Observation
 import ServiceManagement
 
@@ -15,6 +15,9 @@ struct Fan: Identifiable, Equatable {
 final class FanModel {
     var curves: FanCurves { didSet { save() } }
     var isOn: Bool { didSet { save(); if isOn { register() } } }
+    /// The hottest sensor in whole degrees.
+    private(set) var hottest: Int?
+    /// The sensors and fans stand still while the window is hidden.
     private(set) var readings: [Reading] = []
     private(set) var fans: [Fan] = []
     /// The temperature the helper has set the fans for.
@@ -25,7 +28,6 @@ final class FanModel {
     private(set) var needsApproval = false
     private(set) var isHelperSilent = false
 
-    var hottest: Reading? { Sensors.hottest(readings) }
     /// Whether the window's curve is what runs the fans.
     var isRunning: Bool { isOn && !needsApproval && error == nil }
 
@@ -49,6 +51,7 @@ final class FanModel {
         self.readings = readings
         self.fans = fans
         temperature = Sensors.hottest(readings)?.temperature
+        hottest = Sensors.hottest(readings).map { Int($0.temperature.rounded()) }
         self.isOn = isOn
         curves = .standard
     }
@@ -63,9 +66,12 @@ final class FanModel {
             return
         }
         while !Task.isCancelled {
-            refresh()
+            // The first reading can come before the window does.
+            let isVisible = readings.isEmpty
+                || NSApp.windows.contains { $0.canBecomeMain && $0.occlusionState.contains(.visible) }
+            refresh(isVisible: isVisible)
             await syncHelper()
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(isVisible ? 2 : 5))
         }
     }
 
@@ -82,18 +88,24 @@ final class FanModel {
 
     func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
 
-    private func refresh() {
+    private func refresh(isVisible: Bool) {
         guard let smc else { return }
         let latest = Sensors.read(smc)
-        missed = Sensors.hottest(latest) == nil ? missed + 1 : 0
+        let hottest = Sensors.hottest(latest)
+        missed = hottest == nil ? missed + 1 : 0
         // Keep the last full set through the short gaps the helper also rides out.
-        if missed == 0 || missed >= Sensors.patience { readings = latest }
+        if missed == 0 || missed >= Sensors.patience {
+            self.hottest = hottest.map { Int($0.temperature.rounded()) }
+            if isVisible { readings = latest }
+        }
         isOnBattery = Power.isOnBattery
+        guard isVisible else { return }
         fans = (0..<Int((try? smc.number("FNum")) ?? 0)).compactMap { id in
             guard let rpm = try? smc.number("F\(id)Ac"), let min = try? smc.number("F\(id)Mn"),
                   let max = try? smc.number("F\(id)Mx") else { return nil }
-            // To the nearest 50, because a steady fan wavers by a few RPM.
-            return Fan(id: id, rpm: Int((rpm / 50).rounded()) * 50, min: Int(min), max: Int(max))
+            // To the nearest 50, and only once it has moved by that much, because a steady fan wavers by a few RPM.
+            let shown = fans.first { $0.id == id && abs(Double($0.rpm) - rpm) < 50 }
+            return shown ?? Fan(id: id, rpm: Int((rpm / 50).rounded()) * 50, min: Int(min), max: Int(max))
         }
     }
 
@@ -108,10 +120,25 @@ final class FanModel {
 
     /// Makes the helper's curves match the window's.
     private func syncHelper() async {
-        needsApproval = isOn && service.status == .requiresApproval
-        guard service.status == .enabled else {
+        let wanted = isOn ? curves : nil
+        var status = await call { $0.status(reply: $1) }
+        if let current = status, current.curves != wanted {
+            let data = wanted.flatMap { try? JSONEncoder().encode($0) }
+            status = await call { $0.setCurves(data, reply: $1) }
+        }
+        if let status {
+            needsApproval = false
             isHelperSilent = false
-            temperature = nil
+            temperature = status.temperature
+            error = status.error
+            return
+        }
+        // Only a silent helper needs explaining, and asking macOS for its state is slow.
+        let registration = service.status
+        needsApproval = isOn && registration == .requiresApproval
+        temperature = nil
+        isHelperSilent = registration == .enabled
+        guard isHelperSilent else {
             if !isOn {
                 error = nil
             } else if !needsApproval, error == nil {
@@ -119,15 +146,7 @@ final class FanModel {
             }
             return
         }
-        let wanted = isOn ? curves : nil
-        var status = await call { $0.status(reply: $1) }
-        if let current = status, current.curves != wanted {
-            let data = wanted.flatMap { try? JSONEncoder().encode($0) }
-            status = await call { $0.setCurves(data, reply: $1) }
-        }
-        isHelperSilent = status == nil
-        temperature = status?.temperature
-        error = status.map(\.error) ?? "The background helper is not responding. In Login Items, turn Fan Curve off and on again."
+        error = "The background helper is not responding. In Login Items, turn Fan Curve off and on again."
     }
 
     private func call(_ body: (HelperProtocol, @escaping (Data) -> Void) -> Void) async -> HelperStatus? {

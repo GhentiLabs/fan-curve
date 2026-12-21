@@ -176,7 +176,7 @@ private struct CurveChart: View {
                     .foregroundStyle(Style.muted.opacity(0.7))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text("Fans at \(Int(speed.rounded()))%").font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Style.muted)
+                        Text("Fans set to \(Int(speed.rounded()))%").font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Style.muted)
                     }
                 PointMark(x: .value("Temperature", now), y: .value("Fan speed", speed))
                     .symbol { Circle().fill(Style.ink).frame(width: 9, height: 9) }
