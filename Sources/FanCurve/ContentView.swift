@@ -39,11 +39,11 @@ struct ContentView: View {
                 options: [(false, "macOS"), (true, "My Curve")])
                 .padding(.trailing, 24).padding(.top, 6)
         }
-        // No taller than the layout holds together, whatever size an earlier version left the window.
-        .frame(minWidth: 860, maxWidth: 1100, maxHeight: 760)
-        .background(Style.canvas)
         // Up into the hidden title bar, so the switch shares a row with the window buttons.
         .ignoresSafeArea(edges: .top)
+        // No taller than the layout holds together, whatever size an earlier version left the window.
+        .frame(minWidth: 860, maxWidth: 1100, maxHeight: 732)
+        .background(Style.canvas.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.6), value: tint)
     }
 }
