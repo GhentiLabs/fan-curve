@@ -31,6 +31,9 @@ public enum Sensors {
         Sensor(id: "Tg0L", name: "GPU 3"), Sensor(id: "Tg0T", name: "GPU 4"),
     ]
 
+    /// How many readings in a row may go missing. The GPU's sensors stop answering for several seconds as it falls asleep.
+    public static let patience = 10
+
     public static var isSupportedMac: Bool {
         var buffer = [CChar](repeating: 0, count: 128)
         var size = buffer.count

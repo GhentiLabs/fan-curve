@@ -6,10 +6,13 @@ public let appID = "com.ghentilabs.fancurve"
 public struct HelperStatus: Codable, Sendable {
     public let curves: FanCurves?
     public let error: String?
+    /// The temperature the fans are set for, while a curve runs them.
+    public let temperature: Double?
 
-    public init(curves: FanCurves?, error: String?) {
+    public init(curves: FanCurves?, error: String?, temperature: Double?) {
         self.curves = curves
         self.error = error
+        self.temperature = temperature
     }
 }
 

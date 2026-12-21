@@ -16,6 +16,10 @@ private final class FakeSMC: SMCPort {
 
     func setTemperature(_ value: Double) { for sensor in Sensors.all { values[sensor.id] = value } }
 
+    func setTemperatureOfCPU(_ value: Double) {
+        for sensor in Sensors.all where sensor.id.hasPrefix("Tp") { values[sensor.id] = value }
+    }
+
     func number(_ key: String) throws -> Double {
         guard let value = values[key] else { throw SMCError(message: key, isMissingKey: true) }
         return value
@@ -105,9 +109,43 @@ struct FanDriverTests {
             driver.tick()
             if tick >= 150 { targets.append(smc.values["F0Tg"]!) }
         }
-        // 5000 RPM of range: within 6 points of what the curve asks at the average, and all but still.
-        #expect(targets.max()! - targets.min()! < 150)
-        #expect(abs(targets.last! - 3500) < 500)
+        #expect(Set(targets).count == 1)
+        // The curve asks for 3500 RPM at the average.
+        #expect((3500...3900).contains(targets.last!))
+    }
+
+    /// Three minutes of work, three of rest, as when building over and over.
+    @Test func keepsOneSpeedThroughWorkThatComesAndGoes() {
+        smc.setTemperature(80)
+        driver.setCurve(curve)
+        var targets: Set<Double> = []
+        for tick in 0..<900 {
+            smc.setTemperature(tick / 90 % 2 == 0 ? 80 : 60)
+            driver.tick()
+            targets.insert(smc.values["F0Tg"]!)
+        }
+        #expect(targets == [5000])
+    }
+
+    /// The GPU's sensors stop answering for several seconds as it falls asleep.
+    @Test func keepsTheSpeedWhileSensorsMissAFewReadings() {
+        smc.setTemperature(80)
+        driver.setCurve(curve)
+        for sensor in Sensors.all where sensor.id.hasPrefix("Tg") { smc.values[sensor.id] = 0 }
+        smc.setTemperatureOfCPU(60)
+        for _ in 0..<5 { driver.tick() }
+        #expect(driver.error == nil)
+        #expect(smc.values["F0Md"] == 1 && smc.values["F0Tg"] == 5000)
+        smc.setTemperature(60)
+        driver.tick()
+        #expect(smc.values["F0Tg"] == 5000)
+    }
+
+    @Test func followsAnEditedCurveWithoutWaiting() {
+        smc.setTemperature(80)
+        driver.setCurve(curve)
+        for _ in 0..<4 { driver.setCurve(FanCurve([.init(40, 0), .init(80, 76)])) }
+        #expect(smc.values["F0Tg"] == 4800)
     }
 
     @Test func speedsUpWhenTheLoadStays() {
@@ -121,7 +159,7 @@ struct FanDriverTests {
     func returnsTheFansWhenSensorsStopAnswering(prefix: String) {
         driver.setCurve(curve)
         for sensor in Sensors.all where sensor.id.hasPrefix(prefix) { smc.values[sensor.id] = 0 }
-        driver.tick()
+        for _ in 0..<Sensors.patience { driver.tick() }
         #expect(smc.isWithMacOS)
         #expect(driver.error != nil)
         smc.setTemperature(50)

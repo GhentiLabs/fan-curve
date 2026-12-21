@@ -23,12 +23,6 @@ public struct FanCurve: Codable, Equatable, Sendable {
         Point(55, 0), Point(70, 15), Point(80, 45), Point(86, 75), Point(92, 100),
     ])
 
-    /// The slow average the fans follow: a reading every two seconds, weighted over about 40 seconds,
-    /// because cores jump several degrees between readings.
-    public static func average(_ previous: Double?, adding reading: Double) -> Double {
-        previous.map { $0 + (reading - $0) * 0.05 } ?? reading
-    }
-
     public private(set) var points: [Point]
 
     public init(_ points: [Point]) { self.points = points }
@@ -41,6 +35,10 @@ public struct FanCurve: Codable, Equatable, Sendable {
 
     /// Fan speed in percent of the range between the fan's minimum and maximum RPM.
     public func speed(at temperature: Double) -> Double {
+        temperature >= Double(Self.fullSpeedTemperature) ? 100 : drawnSpeed(at: temperature)
+    }
+
+    private func drawnSpeed(at temperature: Double) -> Double {
         guard let first = points.first, let last = points.last else { return 100 }
         if temperature <= Double(first.temperature) { return Double(first.speed) }
         for (a, b) in zip(points, points.dropFirst()) where temperature <= Double(b.temperature) {
@@ -66,17 +64,34 @@ public struct FanCurve: Codable, Equatable, Sendable {
         if canRemovePoint { points.remove(at: index) }
     }
 
-    /// A point on the line halfway to the next one, or to the end of the range, if there is room for it.
-    public func pointToAdd(after index: Int) -> Point? {
-        let start = points[index].temperature
-        let end = index < points.count - 1 ? points[index + 1].temperature : Self.temperatures.upperBound
-        guard points.count < Self.pointCounts.upperBound, end - start > 1 else { return nil }
-        let middle = (start + end) / 2
-        return Point(middle, Int(speed(at: Double(middle)).rounded()))
+    public func canAddPoint(at temperature: Int) -> Bool {
+        points.count < Self.pointCounts.upperBound && Self.temperatures.contains(temperature)
+            && !points.contains { $0.temperature == temperature }
     }
 
-    public mutating func addPoint(after index: Int) {
-        if let point = pointToAdd(after: index) { points.insert(point, at: index + 1) }
+    /// Adds a point on the line, which keeps the curve's shape, and returns its index.
+    public mutating func addPoint(at temperature: Int) -> Int? {
+        guard canAddPoint(at: temperature) else { return nil }
+        let index = points.firstIndex { $0.temperature > temperature } ?? points.count
+        points.insert(Point(temperature, Int(drawnSpeed(at: Double(temperature)).rounded())), at: index)
+        return index
+    }
+
+    /// Where the fans reach full speed.
+    public var fullSpeedAt: Int {
+        points.first { $0.speed == 100 }?.temperature ?? Self.fullSpeedTemperature
+    }
+
+    /// How many degrees the whole curve can slide each way before a point reaches the end of the range.
+    public var slideRange: ClosedRange<Int> {
+        guard let first = points.first, let last = points.last else { return 0...0 }
+        return Self.temperatures.lowerBound - first.temperature...Self.temperatures.upperBound - last.temperature
+    }
+
+    /// Slides the whole curve to cooler or hotter temperatures, keeping its shape.
+    public func slid(by degrees: Int) -> FanCurve {
+        let degrees = min(max(degrees, slideRange.lowerBound), slideRange.upperBound)
+        return FanCurve(points.map { Point($0.temperature + degrees, $0.speed) })
     }
 }
 

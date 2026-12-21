@@ -56,7 +56,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, HelperProtocol {
     }
 
     private func encodedStatus(error: String? = nil) -> Data {
-        try! JSONEncoder().encode(HelperStatus(curves: curves, error: error ?? driver.error))
+        try! JSONEncoder().encode(HelperStatus(curves: curves, error: error ?? driver.error, temperature: driver.temperature))
     }
 }
 

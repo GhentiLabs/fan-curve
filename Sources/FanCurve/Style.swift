@@ -1,22 +1,20 @@
 import SwiftUI
 
-/// Dark type on a warm canvas with white cards; colour only where it shows temperature.
+/// The look shared with Glide: a warm rail beside a white page, hairline cards and capsule controls.
+/// Colour only where it shows temperature.
 enum Style {
-    static let canvas = Color(light: 0xF6F3EE, dark: 0x121212)
-    static let card = Color(light: 0xFFFFFF, dark: 0x1E1E1E)
-    /// The main button and the readout while dragging.
-    static let ink = Color(light: 0x1C1C1E, dark: 0xF5F5F7)
-    static let onInk = Color(light: 0xFFFFFF, dark: 0x1C1C1E)
-    /// Labels and units; at least 4.5:1 on the canvas, a card and a track.
-    static let secondary = Color(light: 0x5F5F64, dark: 0xA1A1A6)
-    /// Unfilled gauges and bars, grid lines, and the well behind quiet controls.
-    static let track = Color(light: 0xE9E5DE, dark: 0x2C2C2E)
-    /// The selected segment.
-    static let thumb = Color(light: 0xFFFFFF, dark: 0x48484A)
-    static let warning = Thermal.warm
+    static let rail = Color(light: 0xF5F3EF, dark: 0x151519)
+    static let page = Color(light: 0xFFFFFF, dark: 0x1D1D21)
+    static let ink = Color(light: 0x2B2930, dark: 0xF1F1F4)
+    static let muted = Color(light: 0x6E6865, dark: 0xB0B0BA)
+    /// Behind quiet controls.
+    static let well = Color(light: 0xF6F4F1, dark: 0x2C2C32)
+    /// Hairlines, grid lines and unfilled bars.
+    static let rule = Color(light: 0xEAE6E0, dark: 0x38383F)
+    /// The selected tab, and what the pointer drags.
+    static let raised = Color(light: 0xFFFFFF, dark: 0x46464E)
 
-    /// The live figures.
-    static let figure = Font.system(size: 22, weight: .semibold, design: .rounded)
+    static let spring = Animation.spring(response: 0.3, dampingFraction: 0.8)
 }
 
 /// Where a temperature sits on the chart, and the one colour that stands for it.
@@ -24,16 +22,10 @@ enum Thermal {
     /// The temperatures the chart spans.
     static let range = 30.0...100.0
 
-    // Each is at least 3:1 on a card, in light and dark.
+    // Each is at least 3:1 on the page and the rail, in light and dark.
     static let cool = Color(light: 0x0A7AFF, dark: 0x409CFF)
-    static let warm = Color(light: 0xE8650A, dark: 0xFF8C42)
-    static let hot = Color(light: 0xE5352B, dark: 0xFF5A4F)
-
-    /// How far along the chart's range a temperature sits.
-    static func share(of temperature: Double) -> Double {
-        let clamped = min(max(temperature, range.lowerBound), range.upperBound)
-        return (clamped - range.lowerBound) / (range.upperBound - range.lowerBound)
-    }
+    static let warm = Color(light: 0xE8590C, dark: 0xFF7A3D)
+    static let hot = Color(light: 0xE0312B, dark: 0xFF5A4F)
 
     static func tint(at temperature: Double) -> Color {
         temperature >= 80 ? hot : temperature >= 60 ? warm : cool
@@ -51,14 +43,84 @@ private extension Color {
     }
 }
 
-extension View {
-    /// A white panel lifted off the canvas.
-    func card() -> some View {
-        padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Style.card)
-                    .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+/// A capsule button: ink for the main action, quiet otherwise.
+struct Pill: ButtonStyle {
+    var isProminent = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.medium))
+            .foregroundStyle(isProminent ? Style.page : Style.ink)
+            .padding(.horizontal, 15).frame(minHeight: 32)
+            .background(isProminent ? Style.ink : Style.well, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.75 : isEnabled ? 1 : 0.42)
+    }
+}
+
+/// A choice between a few options, one always selected.
+struct Tabs<Value: Hashable>: View {
+    let label: LocalizedStringKey
+    @Binding var selection: Value
+    let options: [(value: Value, title: LocalizedStringKey)]
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let isSelected = option.value == selection
+                Button { selection = option.value } label: {
+                    Text(option.title).font(.body.weight(.medium))
+                        .foregroundStyle(isSelected ? Style.ink : Style.muted)
+                        .padding(.horizontal, 13).frame(height: 28)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(Style.raised).shadow(color: .black.opacity(0.09), radius: 3, y: 1)
+                                    .matchedGeometryEffect(id: "selection", in: namespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
+        }
+        .padding(3)
+        .background(Style.well, in: Capsule())
+        .animation(Style.spring, value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A value with a button on either side to step it.
+struct ValueStepper: View {
+    let label: LocalizedStringKey
+    let value: String
+    let step: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label).foregroundStyle(Style.muted)
+            HStack(spacing: 0) {
+                button("minus", -1)
+                Text(value).font(.body.weight(.medium)).monospacedDigit().lineLimit(1).frame(minWidth: 38)
+                button("plus", 1)
+            }
+            .background(Style.well, in: Capsule())
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+        .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
+    }
+
+    private func button(_ icon: String, _ direction: Int) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: icon).font(.system(size: 10, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
     }
 }

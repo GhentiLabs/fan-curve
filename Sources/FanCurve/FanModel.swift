@@ -17,9 +17,8 @@ final class FanModel {
     var isOn: Bool { didSet { save(); if isOn { register() } } }
     private(set) var readings: [Reading] = []
     private(set) var fans: [Fan] = []
-    /// The slow average of the hottest sensor, which the fans follow.
-    /// shortcut: starts over when the app opens, so it can differ from the helper's for the first minute.
-    private(set) var average: Double?
+    /// The temperature the helper has set the fans for.
+    private(set) var temperature: Double?
     private(set) var isOnBattery = Power.isOnBattery
     let hasBattery = Power.hasBattery
     private(set) var error: String?
@@ -27,10 +26,13 @@ final class FanModel {
     private(set) var isHelperSilent = false
 
     var hottest: Reading? { Sensors.hottest(readings) }
+    /// Whether the window's curve is what runs the fans.
+    var isRunning: Bool { isOn && !needsApproval && error == nil }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let service = SMAppService.daemon(plistName: "\(helperID).plist")
     @ObservationIgnored private var smc: SMC?
+    @ObservationIgnored private var missed = 0
 
     init() {
         isOn = defaults.bool(forKey: "isOn")
@@ -46,7 +48,7 @@ final class FanModel {
     init(readings: [Reading], fans: [Fan], isOn: Bool) {
         self.readings = readings
         self.fans = fans
-        average = Sensors.hottest(readings)?.temperature
+        temperature = Sensors.hottest(readings)?.temperature
         self.isOn = isOn
         curves = .standard
     }
@@ -67,17 +69,31 @@ final class FanModel {
         }
     }
 
+    /// Call before an edit, so Undo returns to the curves as they are now.
+    func rememberCurves(_ undoManager: UndoManager?) {
+        let old = curves
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.rememberCurves(undoManager)
+                model.curves = old
+            }
+        }
+    }
+
     func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
 
     private func refresh() {
         guard let smc else { return }
-        readings = Sensors.read(smc)
-        average = hottest.map { FanCurve.average(average, adding: $0.temperature) }
+        let latest = Sensors.read(smc)
+        missed = Sensors.hottest(latest) == nil ? missed + 1 : 0
+        // Keep the last full set through the short gaps the helper also rides out.
+        if missed == 0 || missed >= Sensors.patience { readings = latest }
         isOnBattery = Power.isOnBattery
         fans = (0..<Int((try? smc.number("FNum")) ?? 0)).compactMap { id in
             guard let rpm = try? smc.number("F\(id)Ac"), let min = try? smc.number("F\(id)Mn"),
                   let max = try? smc.number("F\(id)Mx") else { return nil }
-            return Fan(id: id, rpm: Int(rpm), min: Int(min), max: Int(max))
+            // To the nearest 50, because a steady fan wavers by a few RPM.
+            return Fan(id: id, rpm: Int((rpm / 50).rounded()) * 50, min: Int(min), max: Int(max))
         }
     }
 
@@ -95,10 +111,11 @@ final class FanModel {
         needsApproval = isOn && service.status == .requiresApproval
         guard service.status == .enabled else {
             isHelperSilent = false
+            temperature = nil
             if !isOn {
                 error = nil
             } else if !needsApproval, error == nil {
-                error = "The background helper is not installed. Choose macOS, then My Curve."
+                error = "The background helper is not installed. Turn Fan Curve off and on again."
             }
             return
         }
@@ -109,7 +126,8 @@ final class FanModel {
             status = await call { $0.setCurves(data, reply: $1) }
         }
         isHelperSilent = status == nil
-        error = status.map(\.error) ?? "The background helper is not responding. Turn Fan Curve off and on again in Login Items."
+        temperature = status?.temperature
+        error = status.map(\.error) ?? "The background helper is not responding. In Login Items, turn Fan Curve off and on again."
     }
 
     private func call(_ body: (HelperProtocol, @escaping (Data) -> Void) -> Void) async -> HelperStatus? {

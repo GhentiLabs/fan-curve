@@ -8,10 +8,15 @@ public final class FanDriver {
     private let smc: SMCPort
     private let wait: (TimeInterval) -> Void
     private var controlling = false
+    private var missed = 0
     private var recent: [Double] = []
-    private var smoothed: Double?
+    /// Weighted over about 25 seconds, because cores jump several degrees between readings.
+    private var average: Double?
+    /// The averages of the last five minutes.
+    private var history: [Double] = []
+    /// The temperature the fans are set for. It holds still while the average moves around near it.
+    public private(set) var temperature: Double?
     private var percent = 0.0
-    private var isMoving = false
 
     public init(smc: SMCPort, wait: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) {
         self.smc = smc
@@ -33,10 +38,14 @@ public final class FanDriver {
         // Set first, so a failure part way through, or one left by a crash, still hands every fan back.
         controlling = true
         guard let hottest = Sensors.hottest(Sensors.read(smc))?.temperature else {
+            missed += 1
+            // Keep the speed through a short gap: handing the fans over and back makes them surge.
+            if temperature != nil, missed < Sensors.patience { return }
             release()
             error = error ?? "Temperature sensors are not answering. macOS is controlling the fans."
             return
         }
+        missed = 0
         do {
             let speed = nextSpeed(hottest, curve)
             for fan in 0..<(try fanCount()) { try drive(fan, percent: speed) }
@@ -51,9 +60,9 @@ public final class FanDriver {
     public func release() {
         error = nil
         recent = []
-        smoothed = nil
-        percent = 0
-        isMoving = false
+        average = nil
+        history = []
+        temperature = nil
         guard controlling else { return }
         do {
             // Where there is an Ftst, clearing it is what lets macOS take over, so do it even if a fan refuses its mode.
@@ -66,25 +75,28 @@ public final class FanDriver {
         }
     }
 
+    /// Speeds up as soon as the average climbs, and slows down only once five minutes have not needed the speed,
+    /// so work that comes and goes gets one steady speed.
     private func nextSpeed(_ hottest: Double, _ curve: FanCurve) -> Double {
+        let limit = Double(FanCurve.fullSpeedTemperature)
         recent = (recent + [hottest]).suffix(3)
-        let average = FanCurve.average(smoothed, adding: hottest)
-        let target = curve.speed(at: average)
-        if recent.reduce(0, +) / Double(recent.count) >= Double(FanCurve.fullSpeedTemperature) {
-            percent = 100
-        } else if smoothed == nil {
-            percent = target
-        } else {
-            // Hold a speed until the curve asks for one a few points away, then go there gently, so the fans settle.
-            // The flat ends of the curve are exact, so there the fans go all the way.
-            let ends = [curve.points.first?.speed, curve.points.last?.speed].compactMap { $0.map(Double.init) }
-            if abs(target - percent) >= 6 || ends.contains(target) { isMoving = true }
-            if isMoving {
-                percent = min(max(target, percent - 1), percent + 4)
-                isMoving = percent != target
-            }
+        let isTooHot = recent.reduce(0, +) / Double(recent.count) >= limit
+        let average = average.map { $0 + (hottest - $0) * 0.08 } ?? hottest
+        self.average = average
+        history = (history + [isTooHot ? max(average, limit) : average]).suffix(150)
+
+        guard let held = temperature, !isTooHot else {
+            temperature = history.last
+            percent = curve.speed(at: temperature ?? limit)
+            return percent
         }
-        smoothed = average
+        let peak = history.max() ?? average
+        if average >= held + 2 {
+            temperature = average
+        } else if peak <= held - 4 {
+            temperature = peak
+        }
+        percent = min(max(curve.speed(at: temperature ?? limit), percent - 1), percent + 4)
         return percent
     }
 
