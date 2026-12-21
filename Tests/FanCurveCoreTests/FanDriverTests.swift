@@ -78,17 +78,43 @@ struct FanDriverTests {
         #expect(smc.values["F0Tg"] == 1000)
         smc.values["Tp01"] = 95
         driver.tick()
+        // One reading can be a spike; three in a row, six seconds, are not.
+        #expect(smc.values["F0Tg"] == 1000)
+        for _ in 0..<2 { driver.tick() }
         #expect(smc.values["F0Tg"] == 6000)
     }
 
     @Test func slowsDownGradually() {
         smc.setTemperature(90)
         driver.setCurve(curve)
-        smc.setTemperature(40)
+        smc.setTemperature(30)
         for _ in 0..<3 { driver.tick() }
         #expect(smc.values["F0Tg"]! > 5000)
-        for _ in 0..<40 { driver.tick() }
+        for _ in 0..<400 { driver.tick() }
         #expect(smc.values["F0Tg"] == 1000)
+    }
+
+    /// The hottest core jumps several degrees between readings; the fans used to chase every jump.
+    @Test func holdsASteadySpeedWhileReadingsJumpAround() {
+        let jumps: [Double] = [-5, 6, -3, 8, 0, -4, 5, -1, 7, -6, 2, -2]
+        smc.setTemperature(65)
+        driver.setCurve(curve)
+        var targets: [Double] = []
+        for tick in 0..<300 {
+            smc.values["Tp01"] = 65 + jumps[tick % jumps.count]
+            driver.tick()
+            if tick >= 150 { targets.append(smc.values["F0Tg"]!) }
+        }
+        // 5000 RPM of range: within 6 points of what the curve asks at the average, and all but still.
+        #expect(targets.max()! - targets.min()! < 150)
+        #expect(abs(targets.last! - 3500) < 500)
+    }
+
+    @Test func speedsUpWhenTheLoadStays() {
+        driver.setCurve(curve)
+        smc.setTemperature(85)
+        for _ in 0..<60 { driver.tick() }
+        #expect(smc.values["F0Tg"]! > 4500)
     }
 
     @Test(arguments: ["Tp", "Tg"])

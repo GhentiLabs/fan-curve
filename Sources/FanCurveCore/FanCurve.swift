@@ -23,6 +23,12 @@ public struct FanCurve: Codable, Equatable, Sendable {
         Point(55, 0), Point(70, 15), Point(80, 45), Point(86, 75), Point(92, 100),
     ])
 
+    /// The slow average the fans follow: a reading every two seconds, weighted over about 40 seconds,
+    /// because cores jump several degrees between readings.
+    public static func average(_ previous: Double?, adding reading: Double) -> Double {
+        previous.map { $0 + (reading - $0) * 0.05 } ?? reading
+    }
+
     public private(set) var points: [Point]
 
     public init(_ points: [Point]) { self.points = points }

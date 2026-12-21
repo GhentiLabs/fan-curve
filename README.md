@@ -6,7 +6,8 @@ Runs a Mac's fans from a curve you can edit. Supports M1-family Macs with fans.
 - Laptops have one curve for the power adapter and one for the battery.
 - A curve has 2 to 10 points. Drag them, or add and remove them with the buttons below the chart.
 - **macOS** hands the fans back to macOS at any time. **Reset Curve** restores the standard curve.
-- At 95 °C the fans run at full speed whatever the curve says.
+- The curve follows a 40-second average of that sensor, and the fans hold their speed until the curve asks for one at least 6 points away, so they settle instead of chasing every spike.
+- At 95 °C for six seconds the fans run at full speed whatever the curve says.
 - If the sensors stop answering or a fan cannot be set, the fans go back to macOS.
 - While the curve is on, the fans never stop: 0% is the fan's minimum speed.
 

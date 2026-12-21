@@ -17,6 +17,9 @@ final class FanModel {
     var isOn: Bool { didSet { save(); if isOn { register() } } }
     private(set) var readings: [Reading] = []
     private(set) var fans: [Fan] = []
+    /// The slow average of the hottest sensor, which the fans follow.
+    /// shortcut: starts over when the app opens, so it can differ from the helper's for the first minute.
+    private(set) var average: Double?
     private(set) var isOnBattery = Power.isOnBattery
     let hasBattery = Power.hasBattery
     private(set) var error: String?
@@ -43,6 +46,7 @@ final class FanModel {
     init(readings: [Reading], fans: [Fan], isOn: Bool) {
         self.readings = readings
         self.fans = fans
+        average = Sensors.hottest(readings)?.temperature
         self.isOn = isOn
         curves = .standard
     }
@@ -68,6 +72,7 @@ final class FanModel {
     private func refresh() {
         guard let smc else { return }
         readings = Sensors.read(smc)
+        average = hottest.map { FanCurve.average(average, adding: $0.temperature) }
         isOnBattery = Power.isOnBattery
         fans = (0..<Int((try? smc.number("FNum")) ?? 0)).compactMap { id in
             guard let rpm = try? smc.number("F\(id)Ac"), let min = try? smc.number("F\(id)Mn"),

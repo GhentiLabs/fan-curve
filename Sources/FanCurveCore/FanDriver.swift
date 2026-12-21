@@ -9,7 +9,9 @@ public final class FanDriver {
     private let wait: (TimeInterval) -> Void
     private var controlling = false
     private var recent: [Double] = []
+    private var smoothed: Double?
     private var percent = 0.0
+    private var isMoving = false
 
     public init(smc: SMCPort, wait: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) {
         self.smc = smc
@@ -49,7 +51,9 @@ public final class FanDriver {
     public func release() {
         error = nil
         recent = []
+        smoothed = nil
         percent = 0
+        isMoving = false
         guard controlling else { return }
         do {
             // Where there is an Ftst, clearing it is what lets macOS take over, so do it even if a fan refuses its mode.
@@ -64,10 +68,23 @@ public final class FanDriver {
 
     private func nextSpeed(_ hottest: Double, _ curve: FanCurve) -> Double {
         recent = (recent + [hottest]).suffix(3)
-        let average = recent.reduce(0, +) / Double(recent.count)
-        let target = hottest >= Double(FanCurve.fullSpeedTemperature) ? 100 : curve.speed(at: average)
-        // Speed up at once and slow down gradually, so the fans do not hunt.
-        percent = max(target, percent - 3)
+        let average = FanCurve.average(smoothed, adding: hottest)
+        let target = curve.speed(at: average)
+        if recent.reduce(0, +) / Double(recent.count) >= Double(FanCurve.fullSpeedTemperature) {
+            percent = 100
+        } else if smoothed == nil {
+            percent = target
+        } else {
+            // Hold a speed until the curve asks for one a few points away, then go there gently, so the fans settle.
+            // The flat ends of the curve are exact, so there the fans go all the way.
+            let ends = [curve.points.first?.speed, curve.points.last?.speed].compactMap { $0.map(Double.init) }
+            if abs(target - percent) >= 6 || ends.contains(target) { isMoving = true }
+            if isMoving {
+                percent = min(max(target, percent - 1), percent + 4)
+                isMoving = percent != target
+            }
+        }
+        smoothed = average
         return percent
     }
 

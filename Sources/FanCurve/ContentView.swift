@@ -11,8 +11,8 @@ struct ContentView: View {
         return model.isOnBattery ? "Your battery curve runs the fans" : "Your curve runs the fans"
     }
 
-    /// The one colour, which warms and cools with the chip.
-    private var tint: Color { Thermal.tint(at: model.hottest?.temperature ?? Thermal.range.lowerBound) }
+    /// The one colour, which warms and cools with the chip. From the average, so it does not flicker.
+    private var tint: Color { Thermal.tint(at: model.average ?? Thermal.range.lowerBound) }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -26,21 +26,24 @@ struct ContentView: View {
                 CurveEditor(
                     curves: $model.curves, hasBattery: model.hasBattery, isOnBattery: model.isOnBattery,
                     isRunning: model.isOn && !model.needsApproval && model.error == nil,
-                    temperature: model.hottest?.temperature, tint: tint)
-                SensorList(readings: model.readings, hottest: model.hottest?.id)
+                    temperature: model.average, tint: tint)
+                SensorList(readings: model.readings, hottest: model.hottest?.id, tint: tint)
                     .frame(width: 290)
             }
         }
-        .padding([.horizontal, .bottom], 24).padding(.top, 36)
+        .padding([.horizontal, .bottom], 24).padding(.top, 40)
         .overlay(alignment: .topTrailing) {
             // Until the helper is approved macOS still runs the fans; choosing My Curve again reopens Login Items.
             Segments(
                 label: "Fan control", selection: Binding(get: { model.isOn && !model.needsApproval }, set: { model.isOn = $0 }),
                 options: [(false, "macOS"), (true, "My Curve")])
-                .padding(.trailing, 24).padding(.top, 8)
+                .padding(.trailing, 24).padding(.top, 6)
         }
-        .frame(minWidth: 860)
-        .background(Style.canvas.ignoresSafeArea())
+        // No taller than the layout holds together, whatever size an earlier version left the window.
+        .frame(minWidth: 860, maxWidth: 1100, maxHeight: 760)
+        .background(Style.canvas)
+        // Up into the hidden title bar, so the switch shares a row with the window buttons.
+        .ignoresSafeArea(edges: .top)
         .animation(.easeInOut(duration: 0.6), value: tint)
     }
 }
@@ -53,10 +56,11 @@ private struct Hero: View {
     let tint: Color
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 56) {
             gauges(startingAt: 0)
             VStack(spacing: 0) {
-                Text(hottest?.name ?? "No reading").font(.title3.weight(.medium)).foregroundStyle(Style.secondary)
+                // Which sensor is hottest changes every few seconds; the list below shows it.
+                Text(hottest == nil ? "No reading" : "Hottest sensor").font(.title3.weight(.medium)).foregroundStyle(Style.secondary)
                 // Nudged right so the digits, not the degree sign, sit on the centre line.
                 Text(hottest.map { "\(Int($0.temperature.rounded()))°" } ?? "–")
                     .font(.system(size: 84, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -76,7 +80,6 @@ private struct Hero: View {
         HStack(spacing: 16) {
             ForEach(fans.filter { $0.id % 2 == first }) { FanGauge(fan: $0, tint: tint) }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -225,6 +228,7 @@ private struct CurveEditor: View {
                 curve: $curves[onBattery: showsBattery], selected: Binding(get: { selected }, set: { lastSelected = $0 }),
                 temperature: isCurrent ? temperature : nil, isRunning: isRunning && isCurrent, tint: tint)
                 .frame(minHeight: 230, maxHeight: .infinity)
+                .padding(.top, 8)
             PointControls(curve: $curves[onBattery: showsBattery], selected: Binding(get: { selected }, set: { lastSelected = $0 }))
         }
         .card()
@@ -265,15 +269,15 @@ private struct CurveChart: View {
             .accessibilityHidden(true)
             if let temperature {
                 let now = min(max(temperature, Thermal.range.lowerBound), Thermal.range.upperBound)
-                RuleMark(x: .value("Now", now))
+                RuleMark(x: .value("Average", now))
                     .foregroundStyle(Style.secondary.opacity(0.6))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text("Now").font(.caption.weight(.medium)).foregroundStyle(Style.secondary)
+                        Text("Average").font(.caption.weight(.medium)).foregroundStyle(Style.secondary)
                     }
                 // Across to the speed the curve asks for right now.
                 RuleMark(
-                    xStart: .value("Now", now), xEnd: .value("Now", Thermal.range.upperBound),
+                    xStart: .value("Average", now), xEnd: .value("Average", Thermal.range.upperBound),
                     y: .value("Fan speed", temperature >= Double(FanCurve.fullSpeedTemperature) ? 100 : curve.speed(at: temperature)))
                     .foregroundStyle(Style.secondary.opacity(0.6))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
@@ -448,6 +452,7 @@ private struct ValueStepper: View {
 private struct SensorList: View {
     let readings: [Reading]
     let hottest: String?
+    let tint: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -460,7 +465,7 @@ private struct SensorList: View {
                 HStack(spacing: 10) {
                     Text(reading.name).lineLimit(1)
                     Spacer(minLength: 0)
-                    ThermalBar(temperature: reading.isAsleep ? nil : reading.temperature).frame(width: 64, height: 5)
+                    ThermalBar(temperature: reading.isAsleep ? nil : reading.temperature, tint: tint).frame(width: 64, height: 5)
                     Text(reading.isAsleep ? "Off" : "\(Int(reading.temperature.rounded()))°")
                         .monospacedDigit().frame(width: 32, alignment: .trailing)
                 }
@@ -474,14 +479,15 @@ private struct SensorList: View {
     }
 }
 
-/// A temperature's place on the chart's range, in that temperature's colour.
+/// A temperature's place on the chart's range.
 private struct ThermalBar: View {
     let temperature: Double?
+    let tint: Color
 
     var body: some View {
         GeometryReader { geometry in
             // Never narrower than a dot, so the coolest reading still shows.
-            Capsule().fill(temperature.map { Thermal.tint(at: $0) } ?? .clear)
+            Capsule().fill(tint)
                 .frame(width: temperature.map { max(geometry.size.width * Thermal.share(of: $0), geometry.size.height) } ?? 0)
         }
         .background(Style.track, in: Capsule())
